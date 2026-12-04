@@ -19,3 +19,22 @@ $drawable = Join-Path $flavor 'res/drawable-xhdpi'
 [IO.Directory]::CreateDirectory($drawable) | Out-Null
 Copy-Item -LiteralPath (Join-Path $overlay 'AndroidManifest.xml') -Destination $flavor
 Copy-Item -LiteralPath (Join-Path $overlay 'tv_banner.png') -Destination $drawable
+
+$java = Join-Path $template 'src/main/java/com/godot/game'
+Copy-Item -LiteralPath (Join-Path $overlay 'TvRemote.java') -Destination $java
+$activity = Join-Path $java 'GodotApp.java'
+$source = [IO.File]::ReadAllText($activity)
+if (!$source.Contains('TvRemote.normalize')) {
+    $hook = @'
+	@Override
+	public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+		return super.dispatchKeyEvent(TvRemote.normalize(this, event));
+	}
+
+'@
+    $anchor = "`tprivate final Runnable updateWindowAppearance"
+    if (!$source.Contains($anchor)) {
+        throw 'The Android Gradle template changed. Update the TV key hook in GodotApp.java.'
+    }
+    [IO.File]::WriteAllText($activity, $source.Replace($anchor, $hook + "`n" + $anchor))
+}
