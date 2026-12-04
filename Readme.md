@@ -214,11 +214,13 @@ Everyone who opens the game (web link or the Android APK) lands in the same worl
 - **Health**: The game ends when your health reaches zero; use **Respawn** to drop back into the estate at a random spot.
 - **Esc**: Release the mouse; click to capture it again
 - **Android/mobile**: Move with the floating stick on the left (pull your thumb past the outer ring to run), drag on the right side to look. The big **FIRE** button sits under the right thumb: hold it to keep firing and slide the thumb to aim while shooting; the small **JUMP** and **SWAP** (next weapon) buttons are next to it. While you move, the camera swings round to where you walk and levels out at chest height, so you aim mostly with the stick.
+- **Android TV / Google TV**: Use the D-pad and OK to select a location and navigate menus. In the game, press Up/Down to walk, hold Up to run, and press Left/Right to turn. Tap OK to attack or interact, or hold OK to switch between walking and aiming. Back opens pause, where you can switch weapons, jump, open the shop or change settings. Press Back again from pause to return to the main menu.
 
 ## Building and deploying
 - Web: `godot --headless --export-release "Web" build/web/index.html`, then `scp build/web/* ubuntu@severance.lol:/var/www/maxims/village/`.
 - Windows: `godot --headless --export-release "Windows Desktop" build/windows/SmashAtlas.exe` (single exe, pck embedded).
-- Android: `godot --headless --export-debug "Android" build/android/SmashAtlas.apk` (debug-signed; no release keystore is set up).
+- Android: Install the matching Android Gradle build template in Godot and run `./tools/prepare_android_tv.ps1` to copy the TV banner and manifest overlay. Export the APK with `godot --headless --export-debug "Android" build/android/SmashAtlas.apk`.
+- Google Play: Set up the existing upload key for the `Android Play` export preset, then run `godot --headless --export-release "Android Play" build/android/SmashAtlas.aab`. Use package `com.maxsoft.godot` and bump the version code in both Android presets. The Play Console listing and TV artwork are in `store/play-listing-en-US.txt` and `store/android_tv/`.
 
 Exports ship only what the game can load (`export_files` in `export_presets.cfg`, plus every script and `audio/`, `assets/`), not the whole Cogito demo. After adding a scene, model or sound, regenerate the list: `godot --headless --path . -s tools/update_export_files.gd`.
 

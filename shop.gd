@@ -17,6 +17,7 @@ var _panel: PanelContainer
 var _money: Label
 var _note: Label
 var _items: VBoxContainer
+var _back: Button
 var _turntable: Node3D
 var _model: Node3D
 var _try_on := {}
@@ -90,6 +91,7 @@ func _ready() -> void:
 		right.add_child(_whiskey)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = TvControls.enabled()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	right.add_child(scroll)
 	_items = VBoxContainer.new()
@@ -106,21 +108,22 @@ func _ready() -> void:
 	_note.add_theme_color_override("font_color", Color(0.85, 0.88, 0.85))
 	_note.text = "Smash cars and shop windows for cash."
 	bottom.add_child(_note)
-	var back := Button.new()
-	back.text = "BACK"
-	back.custom_minimum_size = Vector2(160.0, 52.0)
-	back.focus_mode = Control.FOCUS_NONE
-	back.add_theme_font_size_override("font_size", 20)
-	back.pressed.connect(close)
-	bottom.add_child(back)
+	_back = Button.new()
+	_back.text = "BACK"
+	_back.custom_minimum_size = Vector2(160.0, 52.0)
+	_back.focus_mode = TvControls.focus_mode()
+	_back.add_theme_font_size_override("font_size", 20)
+	_back.pressed.connect(close)
+	bottom.add_child(_back)
 
 	_game.connect("money_changed", _on_money)
 	_refresh()
 	_fit()
+	TvControls.focus(_back)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+	if TvControls.is_back(event) or (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE):
 		get_viewport().set_input_as_handled()
 		close()
 
@@ -204,6 +207,10 @@ func _build_preview() -> Control:
 
 
 func _refresh() -> void:
+	var focused_index := -1
+	if TvControls.enabled():
+		var focused := get_viewport().gui_get_focus_owner()
+		focused_index = _items.find_children("*", "Button", true, false).find(focused)
 	_on_money(int(_game.get("money")))
 	# Out of the list now, freed at the end of the frame: _refresh runs from a
 	# button's `pressed`, and freeing that button while it is still emitting crashed
@@ -233,6 +240,10 @@ func _refresh() -> void:
 	for slot in _try_on:
 		shown[slot] = _try_on[slot]
 	_model.call("apply_look", shown)
+	if focused_index >= 0:
+		var buttons := _items.find_children("*", "Button", true, false)
+		var next := buttons[mini(focused_index, buttons.size() - 1)] as Button
+		TvControls.focus(_back if next.disabled else next)
 
 
 ## The bazooka, then its rockets: one at a time or the tube's worth.
@@ -281,7 +292,7 @@ $%d" % [missing, missing * rocket_price], false, money < missing * rocket_price)
 
 func _plain_button(text: String, lit: bool, dim: bool) -> Button:
 	var button := Button.new()
-	button.focus_mode = Control.FOCUS_NONE
+	button.focus_mode = TvControls.focus_mode()
 	button.custom_minimum_size = Vector2(118.0, 50.0)
 	button.add_theme_font_size_override("font_size", 16)
 	button.text = text
@@ -372,7 +383,7 @@ func _on_whiskey() -> void:
 func _item_button(slot: String, entry: Dictionary, worn: bool) -> Button:
 	var id: String = entry["id"]
 	var button := Button.new()
-	button.focus_mode = Control.FOCUS_NONE
+	button.focus_mode = TvControls.focus_mode()
 	button.custom_minimum_size = Vector2(118.0, 50.0)
 	button.add_theme_font_size_override("font_size", 16)
 	var owned: bool = _game.call("is_owned", slot, id)

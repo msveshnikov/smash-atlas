@@ -29,6 +29,8 @@ var _leaderboard_rows: VBoxContainer
 var _leaderboard_status: Label
 var _leaderboard_timeout: Timer
 var _layer: CanvasLayer
+var _columns: HBoxContainer
+var _play_button: Button
 var _starting := false
 
 
@@ -46,17 +48,19 @@ func _ready() -> void:
 	_shade()
 
 	var margin := MarginContainer.new()
+	var tv := TvControls.enabled()
 	for side in ["left", "right"]:
-		margin.add_theme_constant_override("margin_" + side, 32)
-	margin.add_theme_constant_override("margin_top", 26)
-	margin.add_theme_constant_override("margin_bottom", 22)
+		margin.add_theme_constant_override("margin_" + side, 64 if tv else 32)
+	margin.add_theme_constant_override("margin_top", 44 if tv else 26)
+	margin.add_theme_constant_override("margin_bottom", 48 if tv else 22)
 	add_child(margin)
-	var columns := HBoxContainer.new()
-	columns.add_theme_constant_override("separation", 24)
-	margin.add_child(columns)
-	columns.add_child(_left_column())
-	columns.add_child(_leaderboard_column())
-	columns.add_child(_right_column())
+	_columns = HBoxContainer.new()
+	_columns.add_theme_constant_override("separation", 24)
+	margin.add_child(_columns)
+	_columns.add_child(_left_column())
+	_columns.add_child(_leaderboard_column())
+	_columns.add_child(_right_column())
+	TvControls.focus(_play_button)
 	resized.connect(_fit_menu.bind(margin))
 	margin.minimum_size_changed.connect(_fit_menu.bind(margin))
 	_fit_menu(margin)
@@ -68,8 +72,8 @@ func _ready() -> void:
 	version.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	version.offset_left = -360.0
 	version.offset_top = -26.0
-	version.offset_right = -14.0
-	version.offset_bottom = -6.0
+	version.offset_right = -48.0 if tv else -14.0
+	version.offset_bottom = -32.0 if tv else -6.0
 	version.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(version)
 
@@ -114,16 +118,30 @@ func _process(_delta: float) -> void:
 
 ## Android's back button: close whatever is open over the menu, else leave the game.
 func _notification(what: int) -> void:
-	if what != NOTIFICATION_WM_GO_BACK_REQUEST or not is_inside_tree():
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and is_instance_valid(_layer):
+		_go_back()
+
+
+func _go_back() -> void:
+	if _starting:
 		return
 	if _layer.get_child_count() > 0:
 		for child in _layer.get_children():
-			child.queue_free()
+			if child is Shop:
+				child.close()
+			else:
+				child.queue_free()
 	else:
 		get_tree().quit()
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if TvControls.is_back(event):
+		get_viewport().set_input_as_handled()
+		_go_back()
+		return
+	if TvControls.enabled():
+		return
 	if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
 		if _layer.get_child_count() == 0 and not _name.has_focus():
 			_play()
@@ -164,12 +182,16 @@ func _left_column() -> Control:
 	gap.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_child(gap)
-	var play := _menu_button("PLAY", _play, 74.0)
-	play.theme_type_variation = &"PrimaryButton"
-	play.add_theme_font_size_override("font_size", 34)
-	column.add_child(play)
-	column.add_child(_menu_button("SHOP", func() -> void: Shop.open(_layer)))
-	column.add_child(_menu_button("SETTINGS", func() -> void: SettingsPanel.open(_layer)))
+	_play_button = _menu_button("PLAY", _play, 74.0)
+	_play_button.theme_type_variation = &"PrimaryButton"
+	_play_button.add_theme_font_size_override("font_size", 34)
+	column.add_child(_play_button)
+	column.add_child(_menu_button("SHOP", func() -> void:
+		var previous := get_viewport().gui_get_focus_owner()
+		TvControls.open_modal(_columns, Shop.open(_layer), previous)))
+	column.add_child(_menu_button("SETTINGS", func() -> void:
+		var previous := get_viewport().gui_get_focus_owner()
+		TvControls.open_modal(_columns, SettingsPanel.open(_layer), previous)))
 	column.add_child(_menu_button("HOW TO PLAY", _how_to_play))
 	if not (OS.has_feature("web") or OS.has_feature("mobile")):
 		column.add_child(_menu_button("QUIT", func() -> void: get_tree().quit()))
@@ -182,7 +204,7 @@ func _left_column() -> Control:
 func _menu_button(text: String, action: Callable, height := 52.0) -> Button:
 	var button := Button.new()
 	button.text = text
-	button.focus_mode = Control.FOCUS_NONE
+	button.focus_mode = TvControls.focus_mode()
 	button.custom_minimum_size = Vector2(320.0, height)
 	button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT if height < 60.0 else HORIZONTAL_ALIGNMENT_CENTER
@@ -270,7 +292,8 @@ func _right_column() -> Control:
 	_name.custom_minimum_size = Vector2(0.0, 48.0)
 	_name.text_submitted.connect(func(_t: String) -> void:
 		_save_name()
-		_name.release_focus())
+		if not TvControls.enabled():
+			_name.release_focus())
 	_name.focus_exited.connect(_save_name)
 	inside.add_child(_name)
 	_online = Label.new()
@@ -308,7 +331,7 @@ func _right_column() -> Control:
 func _place_card(id: String, title: String) -> Button:
 	var card := Button.new()
 	card.toggle_mode = true
-	card.focus_mode = Control.FOCUS_NONE
+	card.focus_mode = TvControls.focus_mode()
 	card.custom_minimum_size = Vector2(262.0, 94.0)
 	card.clip_contents = true
 	for state in ["normal", "hover", "pressed", "hover_pressed"]:
@@ -479,6 +502,8 @@ func _how_to_play() -> void:
 	var touch := OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")
 	var controls := "Left thumb: walk, pull further to run.  Right thumb: look.\nFIRE shoots or swings, WEAPON cycles the slots at the top, JUMP jumps." if touch else \
 		"WASD move  ·  Shift run  ·  Space jump  ·  Mouse look\nClick or Q: fire or swing  ·  %s (or the mouse wheel)  ·  Esc: pause" % WeaponBar.shortcut_text()
+	if TvControls.enabled():
+		controls = TvControls.GUIDE
 	var text := "[b]Smash things, get paid.[/b] Dent cars with the bat, crack and smash shop windows, shoot a car to blow it up. Gold coins pop out: walk over them. Spend the cash in the SHOP on new clothes, caps and shades.\n\n" + \
 		"[b]Bazooka.[/b] Buy it in the SHOP for $1000, then $100 a rocket, five at most. One rocket takes out every car around, blows the shop windows in, knocks holes in buildings (skyscrapers too) and leaves craters in the street.\n\n" + \
 		"[b]Mind the heat.[/b] Every act of violence fills the heat meter; it cools down if you behave. When it tops out, a patrol car comes with two officers, and they shoot back hard. Take both down to clear the heat and grab their $150, or run far enough to lose them. Die and you drop a quarter of your cash.\n\n" + \
@@ -520,6 +545,7 @@ func _show_leaderboard_rows(rows: Array) -> void:
 
 
 func _menu_text(title: String, text: String) -> void:
+	var previous := get_viewport().gui_get_focus_owner()
 	var overlay := ColorRect.new()
 	overlay.color = Color(0.02, 0.035, 0.05, 0.88)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -550,9 +576,19 @@ func _menu_text(title: String, text: String) -> void:
 	back.text = "GOT IT"
 	back.custom_minimum_size = Vector2(180.0, 52.0)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_END
-	back.focus_mode = Control.FOCUS_NONE
+	back.focus_mode = TvControls.focus_mode()
 	back.pressed.connect(overlay.queue_free)
 	column.add_child(back)
+	if TvControls.enabled():
+		back.gui_input.connect(func(event: InputEvent) -> void:
+			if event.is_action_pressed("ui_up", true):
+				body.get_v_scroll_bar().value -= 48.0
+				back.accept_event()
+			elif event.is_action_pressed("ui_down", true):
+				body.get_v_scroll_bar().value += 48.0
+				back.accept_event())
+		TvControls.open_modal(_columns, overlay, previous)
+		TvControls.focus(back)
 	var fit := func() -> void: UiTheme.fit(panel, Vector2(820.0, 600.0))
 	fit.call()
 	get_tree().process_frame.connect(fit)
@@ -566,9 +602,13 @@ func _play() -> void:
 	if _starting:
 		return
 	_starting = true
+	if TvControls.enabled():
+		_columns.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	_save_name()
 	if not Net.set_location(Net.location):
 		_starting = false
+		_columns.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+		TvControls.focus(_play_button)
 		return
 	var loading := LoadingScreen.show_for(get_tree(), Net.location_name(), load("res://assets/ui/place_%s.webp" % Net.location) as Texture2D)
 	ResourceLoader.load_threaded_request(GAME_SCENE)
@@ -580,6 +620,8 @@ func _play() -> void:
 		if status == ResourceLoader.THREAD_LOAD_FAILED or status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
 			push_error("Could not load the game scene")
 			_starting = false
+			_columns.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+			TvControls.focus(_play_button)
 			loading.call("finish")
 			return
 		if not progress.is_empty():

@@ -26,6 +26,11 @@ static func get_theme() -> Theme:
 	var disabled := _box(Color(0.1, 0.12, 0.14, 0.7), Color(0.2, 0.22, 0.24), 1, 10)
 	for state in [["normal", normal], ["hover", hover], ["pressed", pressed], ["hover_pressed", pressed], ["disabled", disabled], ["focus", StyleBoxEmpty.new()]]:
 		theme.set_stylebox(state[0], "Button", state[1])
+	if TvControls.enabled():
+		var focus := _box(Color.TRANSPARENT, Color(0.39, 0.94, 1.0), 4, 10)
+		focus.set_content_margin_all(0.0)
+		for type in ["Button", "CheckButton", "HSlider", "LineEdit", "LinkButton", "RichTextLabel"]:
+			theme.set_stylebox("focus", type, focus)
 	theme.set_color("font_color", "Button", TEXT)
 	theme.set_color("font_hover_color", "Button", Color.WHITE)
 	theme.set_color("font_pressed_color", "Button", DARK_TEXT)
@@ -50,7 +55,8 @@ static func get_theme() -> Theme:
 	field.content_margin_left = 12.0
 	field.content_margin_right = 12.0
 	theme.set_stylebox("normal", "LineEdit", field)
-	theme.set_stylebox("focus", "LineEdit", _box(Color(0.05, 0.08, 0.1, 0.95), EDGE, 2, 8))
+	if not TvControls.enabled():
+		theme.set_stylebox("focus", "LineEdit", _box(Color(0.05, 0.08, 0.1, 0.95), EDGE, 2, 8))
 	theme.set_color("font_color", "LineEdit", TEXT)
 	theme.set_color("caret_color", "LineEdit", GOLD)
 	theme.set_font_size("font_size", "LineEdit", 22)
@@ -72,8 +78,10 @@ static func get_theme() -> Theme:
 	theme.set_color("font_hover_color", "CheckButton", Color.WHITE)
 	theme.set_color("font_pressed_color", "CheckButton", TEXT)
 	theme.set_color("font_hover_pressed_color", "CheckButton", Color.WHITE)
-	for state in ["normal", "hover", "pressed", "hover_pressed", "focus"]:
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
 		theme.set_stylebox(state, "CheckButton", StyleBoxEmpty.new())
+	if not TvControls.enabled():
+		theme.set_stylebox("focus", "CheckButton", StyleBoxEmpty.new())
 	var on := _pill(true)
 	var off := _pill(false)
 	for icon in ["checked", "checked_mirrored", "checked_disabled", "checked_disabled_mirrored"]:

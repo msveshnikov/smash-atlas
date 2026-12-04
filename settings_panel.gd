@@ -43,6 +43,7 @@ func _ready() -> void:
 
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = TvControls.enabled()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(scroll)
 	var rows := VBoxContainer.new()
@@ -57,7 +58,7 @@ func _ready() -> void:
 		var button := Button.new()
 		button.text = entry[1]
 		button.toggle_mode = true
-		button.focus_mode = Control.FOCUS_NONE
+		button.focus_mode = TvControls.focus_mode()
 		button.custom_minimum_size = Vector2(120.0, 48.0)
 		button.pressed.connect(_on_quality.bind(entry[0]))
 		presets.add_child(button)
@@ -103,6 +104,8 @@ func _ready() -> void:
 	var privacy := LinkButton.new()
 	privacy.text = "Privacy Policy"
 	privacy.uri = "https://maxims.top/village/privacy.html"
+	if TvControls.enabled():
+		privacy.focus_mode = Control.FOCUS_ALL
 	privacy.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	column.add_child(privacy)
 
@@ -110,11 +113,12 @@ func _ready() -> void:
 	back.text = "BACK"
 	back.custom_minimum_size = Vector2(180.0, 52.0)
 	back.size_flags_horizontal = Control.SIZE_SHRINK_END
-	back.focus_mode = Control.FOCUS_NONE
+	back.focus_mode = TvControls.focus_mode()
 	back.pressed.connect(queue_free)
 	column.add_child(back)
 	_refresh()
 	UiTheme.fit(_panel, Vector2(760.0, 640.0))
+	TvControls.focus(_quality_buttons[_settings.get("quality")])
 
 
 func _process(_delta: float) -> void:
@@ -122,7 +126,7 @@ func _process(_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+	if TvControls.is_back(event) or (event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE):
 		get_viewport().set_input_as_handled()
 		queue_free()
 
@@ -162,7 +166,7 @@ func _slider(low: float, high: float, step: float, value: float) -> HSlider:
 	slider.step = step
 	slider.value = value
 	slider.custom_minimum_size = Vector2(180.0, 36.0)
-	slider.focus_mode = Control.FOCUS_NONE
+	slider.focus_mode = TvControls.focus_mode()
 	return slider
 
 
@@ -184,6 +188,6 @@ func _percent_slider(key: String) -> Control:
 func _toggle(on: bool, changed: Callable) -> CheckButton:
 	var toggle := CheckButton.new()
 	toggle.button_pressed = on
-	toggle.focus_mode = Control.FOCUS_NONE
+	toggle.focus_mode = TvControls.focus_mode()
 	toggle.toggled.connect(changed)
 	return toggle

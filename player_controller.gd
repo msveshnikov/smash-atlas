@@ -26,6 +26,10 @@ const BAT_PLAYER_DAMAGE := 30
 const SPAWN_PROTECTION := 2.0
 ## Camera pitch that puts the crosshair on a standing person's chest ~10 m ahead.
 const LEVEL_PITCH := -0.08
+const TV_AIM_HOLD := 0.42
+const TV_RUN_HOLD := 0.9
+const TV_TURN_SPEED := 1.65
+const TV_TILT_SPEED := 1.1
 ## Touch auto-camera: how fast the view turns toward the stick direction (per radian off-axis).
 const AUTO_YAW_RATE := 0.9
 const AUTO_YAW_RUN_RATE := 1.2
@@ -80,6 +84,14 @@ var _fire_sound: AudioStreamPlayer
 var _footstep_sound: AudioStreamPlayer
 var _footstep_timer := 0.0
 var _mobile_controls: MobileControls
+var _tv := false
+var _tv_aiming := false
+var _tv_ok_down := false
+var _tv_aim_toggled := false
+var _tv_ok_time := 0.0
+var _tv_forward_time := 0.0
+var _tv_jump := false
+var _tv_hint: Label
 var _health_bar: HealthBar
 var _weapon_bar: WeaponBar
 var _bat_sound: AudioStreamPlayer
@@ -88,6 +100,7 @@ var _game_over_screen: Control
 var _pause_screen: Control
 var _pause_button: Button
 var _shop: Shop
+var _settings_panel: SettingsPanel
 var _paused := false
 var _crosshair: Crosshair
 var _damage_flash: ColorRect
@@ -105,6 +118,7 @@ var _dents_paid := {}
 
 func _ready() -> void:
 	add_to_group("player")
+	_tv = TvControls.enabled()
 	_move_to_random_spawn()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _is_touch_device():
@@ -224,6 +238,8 @@ func _cycle_weapon(step: int) -> void:
 
 
 func _is_touch_device() -> bool:
+	if _tv:
+		return false
 	if OS.get_cmdline_user_args().has("--touch"): # tools: see the phone layout on a PC
 		return true
 	if OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios"):
@@ -248,6 +264,8 @@ func _process(delta: float) -> void:
 		_pause_button.visible = is_playing()
 	if _weapon_bar != null:
 		_weapon_bar.visible = is_playing()
+	if _tv_hint != null:
+		_tv_hint.visible = is_playing()
 	if _mobile_controls != null:
 		_mobile_controls.visible = is_playing()
 		if _mobile_controls.fire_held:
@@ -267,12 +285,31 @@ func _input(event: InputEvent) -> void:
 	if not is_playing():
 		return
 
+	if _tv and TvControls.is_ok(event):
+		get_viewport().set_input_as_handled()
+		if event.is_echo():
+			return
+		if event.is_pressed():
+			_tv_ok_down = true
+			_tv_ok_time = 0.0
+			_tv_aim_toggled = false
+		elif _tv_ok_down:
+			_tv_ok_down = false
+			if not _tv_aim_toggled and not _interact():
+				_attack()
+		return
+	if _tv and event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_X:
+			_cycle_weapon(1)
+		elif event.button_index == JOY_BUTTON_Y:
+			_tv_jump = true
+
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_Q:
 			_attack()
 		elif event.keycode >= KEY_1 and event.keycode < KEY_1 + WeaponBar.ORDER.size():
 			set_weapon(WeaponBar.ORDER[event.keycode - KEY_1])
-	elif _mobile_controls == null and event is InputEventMouseButton and event.pressed:
+	elif _mobile_controls == null and not _tv and event is InputEventMouseButton and event.pressed:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -284,6 +321,10 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if TvControls.is_back(event):
+		get_viewport().set_input_as_handled()
+		_go_back()
+		return
 	if _paused and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
 		_resume()
@@ -328,15 +369,16 @@ func _auto_camera(delta: float) -> void:
 	camera_pivot.rotation.x = lerp_angle(camera_pivot.rotation.x, LEVEL_PITCH, 1.0 - exp(-AUTO_PITCH_RATE * delta))
 
 
-func _interact() -> void:
+func _interact() -> bool:
 	if not interact_ray.is_colliding():
-		return
+		return false
 
 	var target := interact_ray.get_collider()
 	if not target.has_method("interact"):
-		return
+		return false
 
 	target.call("interact")
+	return true
 
 
 ## Drop the player at a random open spot in the estate, facing the home block.
@@ -844,26 +886,49 @@ func _physics_process(delta: float) -> void:
 
 	if not is_on_floor():
 		velocity += get_gravity() * delta
-	elif Input.is_physical_key_pressed(KEY_SPACE) or (_mobile_controls != null and _mobile_controls.jump_pressed):
+	elif _tv_jump or Input.is_physical_key_pressed(KEY_SPACE) or (_mobile_controls != null and _mobile_controls.jump_pressed):
 		velocity.y = jump_velocity
+	_tv_jump = false
 
 	var input_direction := Vector2.ZERO
 	input_direction.x = float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A))
 	input_direction.y = float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W))
 	if _mobile_controls != null:
 		input_direction += _mobile_controls.movement_direction
+	if _tv:
+		input_direction.y += _update_tv_controls(delta)
 	input_direction = input_direction.limit_length(1.0)
 
 	var direction := transform.basis * Vector3(input_direction.x, 0.0, input_direction.y)
 	direction.y = 0.0
 	direction = direction.normalized()
-	var is_running := Input.is_physical_key_pressed(KEY_SHIFT) or (_mobile_controls != null and _mobile_controls.run_pressed)
+	var is_running := _tv_forward_time >= TV_RUN_HOLD or Input.is_physical_key_pressed(KEY_SHIFT) or (_mobile_controls != null and _mobile_controls.run_pressed)
 	var speed := run_speed if is_running else walk_speed
 	velocity.x = direction.x * speed
 	velocity.z = direction.z * speed
 
 	move_and_slide()
 	_update_footsteps(delta, input_direction.length_squared() > 0.0, is_running)
+
+
+func _update_tv_controls(delta: float) -> float:
+	if _tv_ok_down and not _tv_aim_toggled:
+		_tv_ok_time += delta
+		if _tv_ok_time >= TV_AIM_HOLD:
+			_tv_aim_toggled = true
+			_tv_aiming = not _tv_aiming
+			_tv_hint.text = TvControls.AIM_HINT if _tv_aiming else TvControls.WALK_HINT
+	var horizontal := Input.get_axis("ui_left", "ui_right")
+	var vertical := Input.get_axis("ui_up", "ui_down")
+	_tv_forward_time = _tv_forward_time + delta if vertical < 0.0 and not _tv_aiming else 0.0
+	rotate_y(-horizontal * TV_TURN_SPEED * Settings.look_sensitivity * delta)
+	if _tv_aiming:
+		var invert := -1.0 if Settings.invert_y else 1.0
+		camera_pivot.rotation.x = clampf(
+			camera_pivot.rotation.x - vertical * TV_TILT_SPEED * Settings.look_sensitivity * invert * delta,
+			deg_to_rad(-60.0), deg_to_rad(35.0))
+		return 0.0
+	return vertical
 
 
 func _update_footsteps(delta: float, has_movement_input: bool, is_running: bool) -> void:
@@ -931,7 +996,7 @@ func _setup_game_ui() -> void:
 	_weapon_bar.max_rockets = Game.MAX_ROCKETS
 	hud.add_child(_weapon_bar)
 	if _mobile_controls == null:
-		_weapon_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_KEEP_SIZE, 14)
+		_weapon_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_KEEP_SIZE, 92 if _tv else 14)
 	else:
 		_weapon_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_KEEP_SIZE, 10)
 	_weapon_bar.picked.connect(func(kind: String) -> void:
@@ -944,12 +1009,23 @@ func _setup_game_ui() -> void:
 		["RESPAWN", _restart_game, true],
 	])
 	_game_over_screen.hide()
-	_pause_screen = _make_game_screen("PAUSED", _controls_text(), [
+	var pause_buttons := [
 		["RESUME", _resume, true],
 		["SHOP", _open_shop, false],
 		["SETTINGS", _open_settings, false],
 		["MAIN MENU", _to_main_menu, false],
-	])
+	]
+	if _tv:
+		pause_buttons.append_array([["NEXT WEAPON", _tv_next_weapon, false], ["JUMP", _tv_jump_from_pause, false]])
+		_tv_hint = Label.new()
+		_tv_hint.text = TvControls.WALK_HINT
+		_tv_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_tv_hint.add_theme_font_size_override("font_size", 22)
+		_tv_hint.add_theme_color_override("font_outline_color", Color.BLACK)
+		_tv_hint.add_theme_constant_override("outline_size", 6)
+		hud.add_child(_tv_hint)
+		_tv_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 48)
+	_pause_screen = _make_game_screen("PAUSED", _controls_text(), pause_buttons)
 	_pause_screen.hide()
 	if _mobile_controls != null:
 		# Touch screens have no Esc: a pause button up by the status line.
@@ -968,6 +1044,8 @@ func _setup_game_ui() -> void:
 
 ## The controls, for the pause screen.
 func _controls_text() -> String:
+	if _tv:
+		return TvControls.GUIDE
 	if _mobile_controls != null:
 		return "Left thumb: walk, pull further to run  |  Right thumb: look\nFIRE: shoot or swing  |  WEAPON: cycle the slots at the top  |  JUMP"
 	return "WASD move  |  Shift run  |  Space jump  |  Mouse look\nQ / click: fire or swing  |  %s (or mouse wheel)\nEsc: pause" % WeaponBar.shortcut_text()
@@ -1031,18 +1109,29 @@ func _make_game_screen(title_text: String, message: String, buttons: Array) -> C
 	description.add_theme_font_size_override("font_size", 19)
 	scroll.add_child(description)
 
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 12)
+	var row: Container
+	if _tv:
+		var grid := GridContainer.new()
+		grid.columns = 3
+		grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		grid.add_theme_constant_override("h_separation", 12)
+		grid.add_theme_constant_override("v_separation", 10)
+		row = grid
+	else:
+		var strip := HBoxContainer.new()
+		strip.alignment = BoxContainer.ALIGNMENT_CENTER
+		strip.add_theme_constant_override("separation", 12)
+		row = strip
 	contents.add_child(row)
 	for entry in buttons:
 		var button := Button.new()
 		button.text = entry[0]
-		button.focus_mode = Control.FOCUS_NONE
+		button.focus_mode = TvControls.focus_mode()
 		button.custom_minimum_size = Vector2(200.0 if entry[2] else 140.0, 56.0)
 		if entry[2]:
 			button.theme_type_variation = &"PrimaryButton"
 			button.add_theme_font_size_override("font_size", 24)
+			overlay.set_meta("primary", button)
 		button.pressed.connect(entry[1])
 		row.add_child(button)
 	overlay.set_meta("description", description)
@@ -1056,7 +1145,9 @@ func _make_game_screen(title_text: String, message: String, buttons: Array) -> C
 func _open_shop() -> void:
 	if is_instance_valid(_shop) and _shop.visible:
 		return
+	var previous := get_viewport().gui_get_focus_owner()
 	_shop = Shop.open(hud, Callable(), self if _paused and not _game_over else null)
+	TvControls.open_modal(_game_over_screen if _game_over else _pause_screen, _shop, previous)
 
 
 func whiskey_restores() -> int:
@@ -1077,7 +1168,9 @@ func buy_whiskey() -> int:
 
 
 func _open_settings() -> void:
-	SettingsPanel.open(hud)
+	var previous := get_viewport().gui_get_focus_owner()
+	_settings_panel = SettingsPanel.open(hud)
+	TvControls.open_modal(_pause_screen, _settings_panel, previous)
 
 
 ## Esc / the pause button: the pause menu over the game. The world (and the other
@@ -1086,7 +1179,11 @@ func _pause() -> void:
 	if not is_playing():
 		return
 	_paused = true
+	_tv_ok_down = false
+	_tv_forward_time = 0.0
+	_tv_jump = false
 	_pause_screen.show()
+	TvControls.focus(_pause_screen.get_meta("primary") as Control)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if _mobile_controls != null:
 		_mobile_controls.call("release_all")
@@ -1094,10 +1191,21 @@ func _pause() -> void:
 
 ## Android's back button closes the shop before leaving the pause menu.
 func _notification(what: int) -> void:
-	if what != NOTIFICATION_WM_GO_BACK_REQUEST:
-		return
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_go_back()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_tv_ok_down = false
+		_tv_forward_time = 0.0
+		_tv_jump = false
+
+
+func _go_back() -> void:
 	if is_instance_valid(_shop) and _shop.visible:
 		_shop.close()
+	elif is_instance_valid(_settings_panel):
+		_settings_panel.queue_free()
+	elif _tv and (_paused or _game_over):
+		_to_main_menu()
 	elif _game_started and not _game_over:
 		if _paused:
 			_resume()
@@ -1108,8 +1216,18 @@ func _notification(what: int) -> void:
 func _resume() -> void:
 	_paused = false
 	_pause_screen.hide()
-	if _mobile_controls == null:
+	if _mobile_controls == null and not _tv:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _tv_next_weapon() -> void:
+	_cycle_weapon(1)
+	_resume()
+
+
+func _tv_jump_from_pause() -> void:
+	_resume()
+	_tv_jump = true
 
 
 func _to_main_menu() -> void:
@@ -1201,7 +1319,7 @@ func _start_game() -> void:
 	if _game_started:
 		return
 	_game_started = true
-	if _mobile_controls == null:
+	if _mobile_controls == null and not _tv:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -1209,6 +1327,16 @@ func _end_game() -> void:
 	if _game_over:
 		return
 	_game_over = true
+	_tv_ok_down = false
+	_tv_forward_time = 0.0
+	_tv_jump = false
+	if _tv:
+		_paused = false
+		_pause_screen.hide()
+		if is_instance_valid(_settings_panel):
+			_settings_panel.queue_free()
+		if is_instance_valid(_shop):
+			_shop.close()
 	var lost := Game.lose_on_death()
 	if lost > 0:
 		var label := _game_over_screen.get_meta("description", null) as Label
@@ -1218,6 +1346,7 @@ You dropped $%d." % lost
 	if _police != null:
 		_police.stand_down()
 	_game_over_screen.show()
+	TvControls.focus(_game_over_screen.get_meta("primary") as Control)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	velocity = Vector3.ZERO
 
@@ -1233,5 +1362,8 @@ func _restart_game() -> void:
 	_update_health_ui()
 	_game_over_screen.hide()
 	_game_over = false
-	if _mobile_controls == null:
+	_tv_aiming = false
+	if _tv_hint != null:
+		_tv_hint.text = TvControls.WALK_HINT
+	if _mobile_controls == null and not _tv:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
