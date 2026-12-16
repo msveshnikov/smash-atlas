@@ -23,6 +23,7 @@ max.apk.idsig
 !/store/play-listing-en-US.txt
 /screenshots/bazooka/
 /screenshots/looks/
+/screenshots/poses/
 /screenshots/hud/
 
 # Relay usage log when run locally

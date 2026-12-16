@@ -19,7 +19,7 @@ signal leaderboard_received(rows: Array)
 signal location_access_changed
 signal location_changed
 
-const DEFAULT_SERVER := "wss://severance.lol/village-ws"
+const DEFAULT_SERVER := "wss://maxims.top/village-ws"
 const RECONNECT_DELAY := 3.0
 const SETTINGS_PATH := "user://settings.cfg"
 const RANK_PATH := "user://leaderboard.cfg"

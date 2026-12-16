@@ -92,12 +92,13 @@ func _run() -> void:
 	for yaw in [90.0, 135.0, 225.0, 270.0]:
 		_look_from(yaw, 1.7, 1.35, 1.25)
 		await _snap("%s_shoulders_%03d" % [body, int(yaw)])
-	# The same with the arm left as modelled (no shader pose).
+	# The same in the rest pose (no clip, no arm pose).
 	if OS.get_cmdline_user_args().has("--raw"):
 		_model.set_process(false)
-		var material := (_model.get("_material") as ShaderMaterial)
-		material.set_shader_parameter("gun_arm_pitch", 0.0)
-		material.set_shader_parameter("gun_arm_roll", 0.0)
+		var rig: Dictionary = _model.get("_rig")
+		(rig["tree"] as AnimationTree).active = false
+		(rig["arm"] as SkeletonModifier3D).influence = 0.0
+		(rig["skeleton"] as Skeleton3D).reset_bone_poses()
 		for yaw in [90.0, 135.0, 225.0, 270.0]:
 			_look_from(yaw, 1.7, 1.35, 1.25)
 			await _snap("%s_raw_%03d" % [body, int(yaw)])

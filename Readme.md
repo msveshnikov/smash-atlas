@@ -75,28 +75,30 @@
 | ![Graffiti on the garage row under the towers](screenshots/garages.jpg) | ![The grassy hill by the poliklinika](screenshots/hill.jpg) |
 | ![Flower boxes, washing and curtains on the loggias](screenshots/loggias.jpg) | ![Car models built in Blender](blender/renders/vehicles/car_octavia_combi_front.png) |
 
-## Alice
-The second player character (`female_player.glb`) is made from a turnaround sheet ChatGPT painted from a text
-prompt (`concept/characters/alice_sheet.png`: front, right side and back, A-pose, on white), the way Max's model
-carries his own sheet:
+## Max and Alice
+The two player characters, Max (`main_player.glb`) and Alice (`female_player.glb`), are skinned, rigged and
+animated models made with Tripo AI from their turnaround sheets (`player_reference_sheet.png` in the git history,
+`concept/characters/alice_sheet.png`):
 
-1. `python blender/scripts/alice_sheet.py` cuts the three silhouettes out of the white, builds her body as a voxel
-   volume (every height slice a set of ellipses, as wide as the front view and as deep as the side view; arms split
-   from the torso above the armpit; the head from a smoothed face width and an ellipsoid skull, so the hair hanging
-   beside the face doesn't widen the jaw; the ponytail round where the side view sticks out behind), smooths it and
-   turns it into a surface with marching cubes, and measures the joints for the rig.
-2. `blender -b --factory-startup -P blender/scripts/build_female_player.py` thins it to ~20k triangles and projects
-   the sheet onto it: the head behind the eyes and the legs below the hands from the side view, everything else from
-   the front or the back (in the side view the arms are drawn over the torso and the profile over the cheeks).
+1. The front view of each sheet, upscaled by Tripo, went through Tripo's image-to-model (HD, detailed geometry,
+   4K texture): a clean face, hair and glasses, unlike the earlier models projected from the sheets.
+2. Tripo rigged them (biped, Mixamo bone names) and retargeted its idle, walk, run, jump and fall motions onto
+   them, plus a jog and a sprint generated from text prompts; the export bakes all seven clips into one GLB.
+3. `blender -b --factory-startup -P blender/scripts/finish_tripo_player.py -- in.glb main_player.glb 1.89 --tris 22000 --report blender/tripo/main_player.json`
+   (Alice: `female_player.glb 1.735`) turns the body square to -Y and scales it to height, thins it to ~22k
+   triangles, cuts whole stride cycles out of the jog and sprint, takes the root motion out of the gaits, makes
+   the `air` pose from the jump, stores each vertex's rest height in UV2 (for the shop's colours), shrinks the
+   texture to 2048 (WebP: the exports leave out `*.jpg`) and measures the stride, speed and phase of every gait, the head (for the cap and sunglasses)
+   and where the T-shirt and jeans start. `blender/scripts/clip_strip.py` renders a clip as a film strip.
 
-Her joints differ from Max's (hips 0.92 m, shoulders 1.375 m, 0.173 m out), so `BODIES` in
-`player_model_animator.gd` holds each body's rig and the shader's regions (`player_body.gdshader`: hips, knees,
-shoulders, where the arms start above and below the waist, the T-shirt and jeans for the shop's colours). The
-cap and sunglasses sit by `HEADS`. Previews in `blender/renders/alice_*.png`; `tools/gait_test.gd` renders either
-body running, aiming and swinging.
-
-`blender/scripts/fix_max_uvs.py` cleaned up Max's head the same way: his cheeks no longer show the profile's
-nose and glasses, and the underside of his jaw shows neck skin instead of the stretched chin line.
+`player_model_animator.gd` plays them with an AnimationTree: idle, then walk, run, jog and sprint blended by
+speed (`BODIES`: each clip stretched to one stride cycle per second and started on the same foot, so they blend
+in step; the time scale is strides per second, negative when backpedalling) and the air pose off the ground.
+`arm_pose_modifier.gd` (a SkeletonModifier3D) points the right arm at the target for the pistol and the M4A1,
+swings it for the bat and bends the elbow to the bazooka's grip; the weapon goes in the hand once the pose is
+final. `player_skin.gdshader` repaints the T-shirt and jeans for the shop. The cap and sunglasses ride on the head
+bone, placed by `HEADS`. `tools/pose_test.gd` renders a body in every pose, `tools/gait_test.gd` running,
+`tools/looks_test.gd` the head close up.
 
 ## Menus
 `main_menu.tscn` (`main_menu.gd`) is the first scene: a picture of the chosen place (`assets/ui/place_*.webp`,
@@ -121,9 +123,9 @@ the main menu and the pause menu. Every menu uses `ui_theme.gd`. `tools/menu_tes
   heat 0 and $150 in coins. Run 75 m away for 12 s: they lose you and the heat drops to 50. Die: they leave,
   the heat is gone and so is a quarter of your cash. The police are local to each player.
 - **Shop** (`shop.gd`): the character on a turntable and every item as a button; owned ones are put on at once,
-  ones you can't afford are tried on. Looks are drawn by `player_body.gdshader` (the dark T-shirt and the blue
-  jeans repainted; cap and sunglasses are small meshes with the same shader so they move with the body) and sent
-  to the other players as a short look code.
+  ones you can't afford are tried on. Looks are drawn by `player_skin.gdshader` (the dark T-shirt and the blue
+  jeans repainted; cap and sunglasses are small meshes on the head bone) and sent to the other players as a short
+  look code.
 
 ## Playable estate
 The main scene (`node_2d.tscn`) is a third-person village shooter with the custom player character and an over-the-shoulder camera. Every player appears at a random spot inside the panel-housing estate. Switch between a black pistol (tucked at the hip, snapped up to aim when firing; hitscan along the crosshair with muzzle flash, recoil, tracer, bullet holes and blood), a baseball bat (overhead swing) and empty hands. Other players can be shot (`pistol_damage` in `player_controller.gd`: head 100, chest 24-34, belly 20-28, legs 15-20, the nearer the middle of the body the more; bat 30), with a hit marker for the shooter, a kill feed for everyone and two seconds of spawn protection. A round into a car (parked or driving) blows it up (`car_fire.gd`): fireball, flash, flying debris and a bang heard across the estate; anyone within 2 m dies, up to 6.5 m gets hurt, villagers within 4.5 m die. The charred shell then burns for two and a half minutes and smokes for another minute and a half; parked wrecks stay for good, a burnt car in the traffic stops where it was hit (the cars behind queue up) and is towed away once it has burnt out. The bat does no fire but plenty of damage (`car_damage.gd`): the car gets its own copy of its mesh, pushed in round each blow with the normals rebuilt, so it stays battered; windows hit craze (`car_glass.gdshader`) and crumble on the second blow; a parked car's alarm wails with the lights flashing, a driver honks and drives on dented. In Times Square the shop windows break too (`smash_window` in `nyc_builder.gd`, drawn by `facade.gdshader` from a one-texel-per-window damage map): the first blow or bullet cracks a spider web round where it landed, the next smashes the pane out leaving jagged teeth in the frame, and the shards stay on the pavement (`glass_fx.gd`). Dents and broken windows are replayed on every player's screen. Sixteen villagers roam the streets carrying pistols but never fire back (`shoots_back` in `villager_walk.gd` turns that on again); they run away as soon as they see you armed. A bullet or a bat blow kills one; its body stays lying where it fell (the newest 30 are kept) and a new villager in other clothes is born far from the players after a short delay. Parents and kids play at the playground and shoppers and cashiers fill the supermarket; they run from an armed player too but can't be hurt. The estate (`district.gd`) is the real neighbourhood around Na Skalkách in Neratovice, rebuilt 1:1 in metres from the satellite map and Google Street View, in detail for about 100 m around the home block and out to ~200 m with the surrounding streets (Dr. E. Beneše, 28. října, Za Jednotou, J. K. Tyla, Lomená, Travní), the long blocks on Beneše, the poliklinika, the family-house quarter, five sixteen-storey towers and a walk-in supermarket (POTRAVINY) with aisles, fridges and checkouts. Near the home block: the three 107 m five-storey panel blocks with full-width loggias (ochre fins, white slabs, brown/white/red/glass railings, yellow stair entrances), the point towers across Na Skalkách with their coloured end walls and ground-floor shops (salon, florist), the old garage row opposite the home block, the concrete and mesh bin pens with sorting bins, street lamps, P signs, the spruce grove with red pipe railings, the playground, the white commercial hall (Restaurace Skleník, AlzaBox), the purple-roofed shop, trees, and parked cars modelled in Blender after the ones on the street (Škoda Octavia Combi and liftback, Škoda Fabia, a compact SUV and an MPV, in the usual silver/white/grey/black/blue/red), all surrounded by forest. Roads, paths and entrance steps lie flush with the ground and have no colliders, so you can run anywhere without jumping.
@@ -197,7 +199,7 @@ Sound (`ambience.gd`, files in `audio/`, see `audio/CREDITS.md`): distant city h
 ### Multiplayer
 Everyone who opens the game (web link or the Android APK) lands in the same world and sees the other players, with their names over their heads. Ten armed villagers roam the estate's roads and footpaths and loiter around; shoot one and its body stays while a new one is born somewhere far from all players. Players hurt each other too: the shooter decides the hit and sends the damage to the victim, who reports the kill to everyone.
 
-- **Server**: `server/relay.js` (Node + `ws`) is a tiny WebSocket relay at `wss://severance.lol/village-ws`. It forwards each client's JSON messages to the others in the same room and picks one client as the *host*, which simulates the bots and streams their positions; if the host leaves or its tab goes to the background, another client takes over. Deploy/update with `server/deploy.sh` (systemd service `village-relay` on 127.0.0.1:8091 behind nginx).
+- **Server**: `server/relay.js` (Node + `ws`) is a tiny WebSocket relay at `wss://maxims.top/village-ws`. It forwards each client's JSON messages to the others in the same room and picks one client as the *host*, which simulates the bots and streams their positions; if the host leaves or its tab goes to the background, another client takes over. Deploy/update with `server/deploy.sh` (systemd service `village-relay` on 127.0.0.1:8091 behind nginx).
 - **Usage log**: the relay logs every session to the journal (`journalctl -u village-relay`): country (nginx GeoIP2), platform and game version, player name and renames, kills, session length and a count of messages by type. Finished sessions also go to `~/village-relay/logs/sessions.jsonl` (IPs are never stored, only a salted hash to count unique players); `node ~/village-relay/stats.js 7` prints a per-day summary.
 - **Client**: `net.gd` (autoload `Net`) holds the connection, `net_world.gd` streams the local player and shows remote ones (`remote_player.gd`), `bot_crowd.gd` + `villager_walk.gd` run the bots. Without a server the game plays single-player as before.
 - **Locations**: each place is its own room on the relay: `main` is Neratovice, the Omsk estates use `omsk1` / `omsk2` (or `<room>-omsk1` with a custom room). Switching place in the menu reconnects to that room and rebuilds the world; the relay needs no changes.
@@ -217,7 +219,7 @@ Everyone who opens the game (web link or the Android APK) lands in the same worl
 - **Android TV / Google TV**: Use the D-pad and OK to select a location and navigate menus. In the game, press Up/Down to walk, hold Up to run, and press Left/Right to turn. Tap OK to attack or interact, or hold OK to switch between walking and aiming. Back opens pause, where you can switch weapons, jump, open the shop or change settings. Press Back again from pause to return to the main menu.
 
 ## Building and deploying
-- Web: `godot --headless --export-release "Web" build/web/index.html`, then `scp build/web/* ubuntu@severance.lol:/var/www/maxims/village/`.
+- Web: `godot --headless --export-release "Web" build/web/index.html`, then `scp build/web/* ubuntu@maxims.top:/var/www/maxims/village/`.
 - Windows: `godot --headless --export-release "Windows Desktop" build/windows/SmashAtlas.exe` (single exe, pck embedded).
 - Android: Install the matching Android Gradle build template in Godot and run `./tools/prepare_android_tv.ps1` to copy the TV banner and manifest overlay. Export the APK with `godot --headless --export-debug "Android" build/android/SmashAtlas.apk`.
 - Google Play: Set up the existing upload key for the `Android Play` export preset, then run `godot --headless --export-release "Android Play" build/android/SmashAtlas.aab`. Use package `com.maxsoft.godot` and bump the version code in both Android presets. The Play Console listing and TV artwork are in `store/play-listing-en-US.txt` and `store/android_tv/`.

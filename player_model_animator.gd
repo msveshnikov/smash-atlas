@@ -1,45 +1,52 @@
 extends Node3D
-## Drives the procedural walk/run/jump shader on the static main_player mesh
-## from the parent CharacterBody3D's velocity, and puts the weapon in the right
-## hand: the pistol (tucked at the hip, snapped up to aim when firing), a
-## baseball bat (held forward, swung overhead and down), the bazooka (on the right
-## shoulder, always pointing at the aim point), or nothing.
+## The player's body: Max (main_player.glb, this node's own scene) or Alice
+## (female_player.glb, loaded the first time she is picked). Both are skinned models
+## made, rigged and animated with Tripo AI and finished by
+## blender/scripts/finish_tripo_player.py (blender/tripo/*.json are its measurements).
+##
+## An AnimationTree plays their clips from the parent CharacterBody3D's velocity:
+## idle, then walk, run, jog and sprint blended by speed, kept in step and played at
+## the speed the feet need (backwards when backpedalling); the jump pose in the air.
+## On top, arm_pose_modifier.gd straightens the right arm to aim the pistol, M4A1 or
+## bazooka and to swing the bat; the weapon is put in the hand once the pose is done.
 
-const BODY_SHADER: Shader = preload("res://player_body.gdshader")
+const SKIN_SHADER: Shader = preload("res://player_skin.gdshader")
+const ARM_POSE = preload("res://arm_pose_modifier.gd")
 const PISTOL_SCENE: PackedScene = preload("res://pistol_model.tscn")
 const M4A1_SCENE: PackedScene = preload("res://assets/weapons/m4a1.glb")
-const PHASE_PER_METER := 1.43  # ~one full stride cycle per 0.96 s at walk speed, matches footsteps
-const WALK_SPEED := 4.5
-const RUN_SPEED := 7.5
+const FEMALE_MODEL := "res://female_player.glb"
 const MAX_TURN := deg_to_rad(50.0)
 
-# Mirrors player_body.gdshader (mesh space: feet at y = 0, front +Z, right hand on -X).
-## Each body's joints for the procedural rig: the right shoulder, the hip height, the
-## palm of the A-posed right hand, how much steeper (-) the arm hangs than Max's, and
-## the matching player_body.gdshader uniforms (where legs, arms and clothes are).
+## Per body (mesh space: feet at y = 0, front +Z, right hand on -X): where the shop's
+## T-shirt and jeans colours start (player_skin.gdshader), and the gait clips:
+## [clip, natural speed m/s, metres per stride cycle, cycles in the clip, where in the
+## clip (s) the left foot leads]. Measured by finish_tripo_player.py.
 const BODIES := {
-	"male": {
-		"shoulder": Vector3(-0.22, 1.43, 0.0), "hip": 0.86, "hand": Vector3(-0.525, 0.855, 0.143), "roll": 0.0,
-		"shader": {"hip_height": 0.86, "knee_height": 0.46, "shoulder_height": 1.43, "shoulder_x": 0.22,
-			"leg_x_limit": 0.24, "crotch_bottom": 0.72, "crotch_top": 0.95, "arm_inner": 0.2, "arm_outer": 0.3,
-			"arm_inner_low": 0.2, "arm_outer_low": 0.3, "arm_split": 1.0,
-			"arm_bottom": 0.7, "waist_height": 0.95, "neck_height": 1.56},
-	},
-	"female": { # measured off her sheet by blender/scripts/alice_sheet.py
-		"shoulder": Vector3(-0.173, 1.375, 0.0), "hip": 0.92, "hand": Vector3(-0.34, 0.805, 0.02), "roll": -0.21,
-		"shader": {"hip_height": 0.92, "knee_height": 0.49, "shoulder_height": 1.375, "shoulder_x": 0.173,
-			"leg_x_limit": 0.22, "crotch_bottom": 0.78, "crotch_top": 1.01, "arm_inner": 0.14, "arm_outer": 0.165,
-			"arm_inner_low": 0.2, "arm_outer_low": 0.25, "arm_split": 1.0,
-			"arm_bottom": 0.6, "waist_height": 1.0, "neck_height": 1.45},
-	},
+	"male": {"waist": 0.9504, "neck": 1.6003, "gaits": [
+		["walk", 1.133, 1.3221, 2, 0.8333], ["run", 4.099, 2.5616, 2, 0.2083],
+		["jog", 5.561, 3.012, 4, 0.0], ["sprint", 8.026, 4.2356, 3, 0.0]]},
+	"female": {"waist": 0.954, "neck": 1.4337, "gaits": [
+		["walk", 1.18, 1.3769, 2, 0.8333], ["run", 4.268, 2.6677, 2, 0.2083],
+		["jog", 5.791, 3.1367, 4, 0.0], ["sprint", 8.358, 4.4109, 3, 0.0]]},
+}
+## Where the cap and the sunglasses sit on each body (mesh space, rest pose): eye
+## height, the front of the face and the back of the head, the head's half width, its
+## top; then how far before `front` the lenses sit, their radius (share of the half
+## width), how far the brow is behind `front`, how far the cap rises over `top` and
+## stands off the sides of the head (over the hair).
+const HEADS := {
+	"male": {"eyes": 1.751, "front": 0.112, "half_width": 0.099, "top": 1.89, "back": -0.097,
+		"lens_z": 0.03, "lens": 0.38, "brow": -0.025, "crown": 0.075, "pad": 0.028},
+	"female": {"eyes": 1.588, "front": 0.112, "half_width": 0.084, "top": 1.735, "back": -0.12,
+		"lens_z": 0.006, "lens": 0.36, "brow": -0.006, "crown": 0.03, "pad": 0.03},
 }
 const REST_PITCH := -0.22
-const REST_ROLL := 0.36
-const AIM_ROLL := 0.5 # brings the outstretched arm in front of the right shoulder
 const REST_GUN_DOWN := deg_to_rad(62.0) # barrel angle below horizontal while lowered
+const MAX_AIM_PITCH := deg_to_rad(70.0)
 const PISTOL_SCALE := 0.5
 const PISTOL_GRIP := Vector3(0.11, -0.08, 0.0) # where the palm closes on pistol_model.tscn
 const PISTOL_MUZZLE := Vector3(-0.33, 0.1, 0.0)
+const PALM := 0.08 # from the wrist (the hand bone) to the middle of the fist
 const FLASH_TIME := 0.05
 const RECOIL_KICK := 0.32 # radians the barrel flips up per shot
 const RAISE_SPEED := 11.0 # up in ~0.09 s
@@ -48,21 +55,12 @@ const RAISED_HOLD := 0.9 # seconds the arm stays up after the last shot
 const SWING_TIME := 0.55
 const BAT_TILT := -1.1 # bat angle forward of the forearm line
 const BAT_LENGTH := 0.84
-const FEMALE_MODEL := "res://female_player.glb"
 ## The bazooka tube: length behind and ahead of the shoulder, radius.
 const TUBE_BACK := 0.5
 const TUBE_FRONT := 0.72
 const TUBE_RADIUS := 0.075
-## Where the cap and the sunglasses sit on each body (mesh space): eye height, the
-## front of the face and the back of the head, the head's half width, its top;
-## then how far before `front` the lenses sit, their radius (share of the half
-## width), how far the brow is behind `front`, and how far the cap rises over `top`.
-const HEADS := {
-	"male": {"eyes": 1.737, "front": 0.124, "half_width": 0.1, "top": 1.89, "back": -0.115,
-		"lens_z": 0.008, "lens": 0.36, "brow": 0.0, "crown": 0.05},
-	"female": {"eyes": 1.588, "front": 0.083, "half_width": 0.08, "top": 1.735, "back": -0.12,
-		"lens_z": -0.006, "lens": 0.35, "brow": 0.025, "crown": 0.02},
-}
+## Where the right wrist goes, in the tube's frame: behind the front grip.
+const BAZOOKA_WRIST := Vector3(0.0, -0.16, -0.22)
 
 ## World point the gun aims at while raised; set every frame by the owner (camera ray for the
 ## local player, the shot direction for remote ones). Straight ahead when never set.
@@ -70,16 +68,21 @@ var aim_point := Vector3.ZERO
 var has_aim_point := false
 
 var _body: CharacterBody3D
-var _mesh: MeshInstance3D
+## The body in use: {"root", "nodes", "skeleton", "tree", "arm", "material", "head",
+## "upper", "fore", "hand", "gaits"}; _rigs holds both once loaded.
+var _rig := {}
+var _rigs := {}
 var _material: ShaderMaterial
-var _phase := 0.0
-var _walk_amount := 0.0
+var _body_kind := "male"
+var _speed := 0.0
+var _move_amount := 0.0
 var _air_amount := 0.0
-var _lean := 0.0
+var _air_time := 0.0
 var _yaw := 0.0
 var _base_yaw := 0.0
 var _aim_amount := 0.0
 var _raise_hold := 0.0
+var _swing_t := -1.0 # 0..1 while swinging the bat
 var _gun_hand: Node3D
 var _muzzle: Marker3D
 var _pistol: Node3D
@@ -90,20 +93,12 @@ var _bazooka: Node3D
 var _bazooka_muzzle: Marker3D
 var _warhead: Node3D
 var _weapon := "pistol"
-var _swing_t := -1.0 # 0..1 while swinging the bat
 var _flash: Node3D
 var _flash_light: OmniLight3D
 var _flash_time := 0.0
 var _recoil := 0.0
-var _body_kind := "male"
-var _shoulder: Vector3 = BODIES["male"]["shoulder"]
-var _hip := Vector3(0.0, 0.86, 0.0)
-var _hip_height := 0.86
-var _hand: Vector3 = BODIES["male"]["hand"]
-var _roll := 0.0
 var _tint := Color.WHITE
-var _meshes := {} # body kind -> [Mesh, albedo texture, albedo colour]
-var _accessories: Array[MeshInstance3D] = []
+var _accessories: Array[Node3D] = []
 
 
 func _ready() -> void:
@@ -112,25 +107,141 @@ func _ready() -> void:
 		push_error("Player model animator must be a child of a CharacterBody3D.")
 		return
 	_base_yaw = rotation.y
-
-	var meshes := find_children("*", "MeshInstance3D", true, false)
-	if meshes.is_empty():
-		push_error("Player model animator could not find the player mesh.")
+	var own: Array[Node] = []
+	for child in get_children():
+		own.append(child)
+	var rig := _make_rig(self, own, "male")
+	if rig.is_empty():
+		push_error("Player model animator could not find the player's skeleton.")
 		return
-	var mesh_instance := meshes[0] as MeshInstance3D
-	_mesh = mesh_instance
-
-	_material = ShaderMaterial.new()
-	_material.shader = BODY_SHADER
-	var source := mesh_instance.get_active_material(0) as BaseMaterial3D
-	_meshes["male"] = [mesh_instance.mesh, source.albedo_texture if source != null else null, source.albedo_color if source != null else Color.WHITE]
-	if source != null:
-		_material.set_shader_parameter("albedo_texture", source.albedo_texture)
-		_material.set_shader_parameter("albedo_color", source.albedo_color)
-		_material.set_shader_parameter("roughness", source.roughness)
-	mesh_instance.material_override = _material
-	_apply_rig("male")
+	_rigs["male"] = rig
+	_use_rig("male")
 	_build_gun()
+
+
+## Material, animation tree, arm modifier and head mount for one body. `root` is the
+## glb scene's root (the tracks are relative to it), `nodes` what to hide with it.
+func _make_rig(root: Node3D, nodes: Array[Node], kind: String) -> Dictionary:
+	var skeletons := root.find_children("*", "Skeleton3D", true, false)
+	var players := root.find_children("*", "AnimationPlayer", true, false)
+	if skeletons.is_empty() or players.is_empty():
+		return {}
+	var skeleton := skeletons[0] as Skeleton3D
+	var player := players[0] as AnimationPlayer
+	var body: Dictionary = BODIES[kind]
+
+	var material := ShaderMaterial.new()
+	material.shader = SKIN_SHADER
+	material.set_shader_parameter("waist_height", body["waist"])
+	material.set_shader_parameter("neck_height", body["neck"])
+	var base_color := Color.WHITE
+	for found in skeleton.find_children("*", "MeshInstance3D", true, false):
+		var mesh := found as MeshInstance3D
+		var source := mesh.get_active_material(0) as BaseMaterial3D
+		if source != null:
+			material.set_shader_parameter("albedo_texture", source.albedo_texture)
+			base_color = source.albedo_color
+		mesh.material_override = material
+	material.set_meta("base_color", base_color)
+	material.set_shader_parameter("albedo_color", base_color * _tint)
+
+	var tree := AnimationTree.new()
+	tree.name = "BodyAnimation"
+	tree.tree_root = _build_tree(body["gaits"])
+	root.add_child(tree)
+	tree.anim_player = tree.get_path_to(player)
+
+	var arm := ARM_POSE.new()
+	arm.name = "ArmPose"
+	skeleton.add_child(arm)
+	arm.setup(skeleton)
+	arm.influence = 0.0
+	skeleton.skeleton_updated.connect(_on_skeleton_updated.bind(kind))
+
+	# Head mount: children are placed in the body's mesh space as it stands in the
+	# rest pose and then ride along with the head bone.
+	var head_bone := ARM_POSE.find_bone(skeleton, "Head")
+	var mount := BoneAttachment3D.new()
+	mount.name = "HeadMount"
+	skeleton.add_child(mount)
+	mount.bone_idx = head_bone
+	var head := Node3D.new()
+	head.name = "Headwear"
+	var mesh_to_skeleton := skeleton.global_transform.affine_inverse() * global_transform
+	head.transform = skeleton.get_bone_global_rest(head_bone).affine_inverse() * mesh_to_skeleton
+	mount.add_child(head)
+
+	return {
+		"root": root, "nodes": nodes, "skeleton": skeleton, "tree": tree, "arm": arm,
+		"material": material, "head": head, "gaits": body["gaits"],
+		"upper": ARM_POSE.find_bone(skeleton, "RightArm"),
+		"fore": ARM_POSE.find_bone(skeleton, "RightForeArm"),
+		"hand": ARM_POSE.find_bone(skeleton, "RightHand"),
+	}
+
+
+## idle <-> gaits (blended by speed, in step, time-scaled) <-> the jump pose.
+func _build_tree(gaits: Array) -> AnimationNodeBlendTree:
+	var graph := AnimationNodeBlendTree.new()
+	var idle := AnimationNodeAnimation.new()
+	idle.animation = &"idle"
+	idle.use_custom_timeline = true
+	idle.timeline_length = 15.333
+	idle.loop_mode = Animation.LOOP_LINEAR
+	graph.add_node(&"idle", idle)
+
+	# Each gait clip holds whole stride cycles; stretched so one cycle takes one second
+	# and started where the left foot leads, every clip is at the same point of its
+	# stride at the same time, so they blend without the feet fighting.
+	var space := AnimationNodeBlendSpace1D.new()
+	space.sync = true
+	space.min_space = float(gaits[0][1])
+	space.max_space = float(gaits[gaits.size() - 1][1])
+	for gait in gaits:
+		var clip := AnimationNodeAnimation.new()
+		clip.animation = StringName(gait[0])
+		clip.use_custom_timeline = true
+		clip.timeline_length = float(gait[3])
+		clip.stretch_time_scale = true
+		clip.loop_mode = Animation.LOOP_LINEAR
+		var length := float(BODY_CLIP_LENGTHS.get(gait[0], 1.0))
+		clip.start_offset = float(gait[4]) / length * float(gait[3]) # timeline seconds
+		space.add_blend_point(clip, float(gait[1]), -1, StringName(gait[0]))
+	graph.add_node(&"gait", space)
+	graph.add_node(&"cadence", AnimationNodeTimeScale.new())
+	graph.connect_node(&"cadence", 0, &"gait")
+	graph.add_node(&"move", AnimationNodeBlend2.new())
+	graph.connect_node(&"move", 0, &"idle")
+	graph.connect_node(&"move", 1, &"cadence")
+
+	var jump := AnimationNodeAnimation.new()
+	jump.animation = &"air"
+	graph.add_node(&"air_clip", jump)
+	graph.add_node(&"air_seek", AnimationNodeTimeSeek.new())
+	graph.connect_node(&"air_seek", 0, &"air_clip")
+	graph.add_node(&"air", AnimationNodeBlend2.new())
+	graph.connect_node(&"air", 0, &"move")
+	graph.connect_node(&"air", 1, &"air_seek")
+	graph.connect_node(&"output", 0, &"air")
+	return graph
+
+
+## Clip lengths (s) as exported; the same for both bodies (Tripo's motions).
+const BODY_CLIP_LENGTHS := {"walk": 2.3333, "run": 1.25, "jog": 2.1667, "sprint": 1.5833}
+
+
+func _use_rig(kind: String) -> void:
+	for other in _rigs:
+		var rig: Dictionary = _rigs[other]
+		var on: bool = other == kind
+		for node in rig["nodes"]:
+			if node is Node3D:
+				(node as Node3D).visible = on
+		(rig["tree"] as AnimationTree).active = on
+		(rig["arm"] as SkeletonModifier3D).active = on
+	_rig = _rigs[kind]
+	_body_kind = kind
+	_material = _rig["material"]
 
 
 ## Gun hand -> pistol (barrel along the hand's -Z, palm on the grip) -> muzzle.
@@ -158,6 +269,7 @@ func _build_gun() -> void:
 	_bat = _build_bat()
 	_gun_hand.add_child(_bat)
 	_bazooka = _build_bazooka()
+	_bazooka.top_level = true
 	add_child(_bazooka)
 	set_weapon(_weapon) # whatever was picked before the model was ready
 
@@ -327,7 +439,7 @@ func set_loaded(loaded: bool) -> void:
 		_warhead.visible = loaded
 
 
-## "pistol", "bat", "bazooka" or "none".
+## "pistol", "m4a1", "bat", "bazooka" or "none".
 func set_weapon(value: String) -> void:
 	_weapon = value
 	_swing_t = -1.0
@@ -368,7 +480,7 @@ func get_muzzle() -> Node3D:
 ## Dress the model as game_state.gd describes (slot -> item id): which body, the
 ## T-shirt and jeans colours, a cap, sunglasses.
 func apply_look(look: Dictionary) -> void:
-	if _material == null:
+	if _rig.is_empty():
 		return
 	_set_body(str(look.get("body", "male")))
 	var game := get_tree().root.get_node_or_null("Game")
@@ -392,47 +504,40 @@ func apply_look(look: Dictionary) -> void:
 
 ## "male" or "female" (falls back to male while her model isn't in the game).
 func _set_body(kind: String) -> void:
-	if kind == "female" and not _meshes.has("female"):
-		if not ResourceLoader.exists(FEMALE_MODEL):
+	if kind == "female" and not _rigs.has("female"):
+		var scene := load(FEMALE_MODEL) as PackedScene if ResourceLoader.exists(FEMALE_MODEL) else null
+		if scene == null:
 			kind = "male"
 		else:
-			var scene := (load(FEMALE_MODEL) as PackedScene).instantiate()
-			var found := scene.find_children("*", "MeshInstance3D", true, false)
-			if found.is_empty():
+			var her := scene.instantiate() as Node3D
+			her.name = "Female"
+			add_child(her)
+			var nodes: Array[Node] = [her]
+			var rig := _make_rig(her, nodes, "female")
+			if rig.is_empty():
+				her.queue_free()
 				kind = "male"
 			else:
-				var mi := found[0] as MeshInstance3D
-				var source := mi.get_active_material(0) as BaseMaterial3D
-				_meshes["female"] = [mi.mesh, source.albedo_texture if source != null else null, source.albedo_color if source != null else Color.WHITE]
-			scene.free()
+				_rigs["female"] = rig
+	if kind != "female":
+		kind = "male"
 	if kind == _body_kind:
 		return
-	_body_kind = kind
-	_apply_rig(kind)
-	var entry: Array = _meshes[kind]
-	_mesh.mesh = entry[0]
-	_material.set_shader_parameter("albedo_texture", entry[1])
-	_material.set_shader_parameter("albedo_color", (entry[2] as Color) * _tint)
+	_use_rig(kind)
 
 
+## A plain part of the cap or the glasses, placed in mesh space on the head mount.
 func _accessory(mesh: Mesh, at: Vector3, color: Color, rough := 0.6, scale_by := Vector3.ONE, rotation_by := Vector3.ZERO) -> void:
-	var material := ShaderMaterial.new()
-	material.shader = BODY_SHADER
-	material.set_shader_parameter("plain", true)
-	material.set_shader_parameter("albedo_color", color)
-	material.set_shader_parameter("roughness", rough)
-	material.set_shader_parameter("breathing", 0.0)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = rough
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
 	part.material_override = material
 	part.position = at
 	part.scale = scale_by
 	part.rotation = rotation_by
-	# The rig in the shader works in the body's mesh space (that's where the head is);
-	# without this every lens and strap bent as a leg round a knee half a metre away.
-	material.set_shader_parameter("part_to_body", Projection(part.transform))
-	material.set_shader_parameter("body_to_part", Projection(part.transform.affine_inverse()))
-	_mesh.add_child(part)
+	(_rig["head"] as Node3D).add_child(part)
 	_accessories.append(part)
 
 
@@ -443,7 +548,7 @@ func _add_cap(head: Dictionary, color: Color) -> void:
 	var half: float = head["half_width"]
 	var forehead := float(head["front"]) - float(head.get("brow", 0.0))
 	var back: float = head["back"]
-	var radius := half + 0.02
+	var radius := half + float(head.get("pad", 0.02))
 	var centre_z := (forehead + back) * 0.5
 	var depth := (forehead - back) * 0.5 + 0.015
 	var base_y := float(head["eyes"]) + 0.055
@@ -516,55 +621,50 @@ func _bar(a: Vector3, b: Vector3, thickness: float, color: Color) -> void:
 	_accessory(box, (a + b) * 0.5, color, 0.3, Vector3.ONE, basis.get_euler())
 
 
-## Joints and shader regions for a body.
-func _apply_rig(kind: String) -> void:
-	var body: Dictionary = BODIES.get(kind, BODIES["male"])
-	_shoulder = body["shoulder"]
-	_hip_height = body["hip"]
-	_hip = Vector3(0.0, _hip_height, 0.0)
-	_hand = body["hand"]
-	_roll = body["roll"]
-	for key in body["shader"]:
-		_material.set_shader_parameter(key, body["shader"][key])
-
-
-## Pose uniforms go to the body and to whatever it wears.
-func _set_param(param: String, value: Variant) -> void:
-	_material.set_shader_parameter(param, value)
-	for part in _accessories:
-		(part.material_override as ShaderMaterial).set_shader_parameter(param, value)
-
-
 ## Multiplies the model colour, so other players are told apart at a glance.
 func set_tint(tint: Color) -> void:
 	_tint = tint
-	if _material != null:
-		var base: Variant = _material.get_shader_parameter("albedo_color")
-		_material.set_shader_parameter("albedo_color", (base if base is Color else Color.WHITE) * tint)
+	for kind in _rigs:
+		var material: ShaderMaterial = _rigs[kind]["material"]
+		material.set_shader_parameter("albedo_color", (material.get_meta("base_color", Color.WHITE) as Color) * tint)
 
 
 func _process(delta: float) -> void:
-	if _body == null or _material == null:
+	if _body == null or _rig.is_empty():
 		return
 
 	var horizontal := Vector3(_body.velocity.x, 0.0, _body.velocity.z)
 	var speed := horizontal.length()
 	var local := _body.global_basis.inverse() * horizontal
 	var grounded: bool = _body.call("net_grounded") if _body.has_method("net_grounded") else _body.is_on_floor()
-	var moving := speed > 0.15 and grounded
 	var backwards := local.z > 0.05
-	var run_t := clampf((speed - WALK_SPEED) / (RUN_SPEED - WALK_SPEED), 0.0, 1.0)
+	_speed = lerpf(_speed, speed, 1.0 - exp(-10.0 * delta))
 
-	_phase = fmod(_phase + delta * speed * PHASE_PER_METER * (-1.0 if backwards else 1.0), TAU)
-	_walk_amount = move_toward(_walk_amount, 1.0 if moving else 0.0, delta * 6.0)
-	_air_amount = move_toward(_air_amount, 0.0 if grounded else 1.0, delta * 5.0)
-	if not moving and _walk_amount == 0.0:
-		_phase = 0.0
+	# In the air for more than a moment (not every bump in the road): the jump pose,
+	# from its start.
+	var was_airborne := _air_time > 0.1
+	_air_time = 0.0 if grounded else _air_time + delta
+	var airborne := _air_time > 0.1
+	var tree: AnimationTree = _rig["tree"]
+	if airborne and not was_airborne:
+		tree.set("parameters/air_seek/seek_request", 0.0)
+	_air_amount = move_toward(_air_amount, 1.0 if airborne else 0.0, delta * 6.0)
+	_move_amount = move_toward(_move_amount, clampf(_speed / 1.0, 0.0, 1.0) if grounded else _move_amount, delta * 6.0)
 
-	var target_lean := 0.0
-	if moving:
-		target_lean = 0.08 if backwards else -(0.05 + 0.12 * run_t)
-	_lean = lerpf(_lean, target_lean, 1.0 - exp(-8.0 * delta))
+	# Which gaits and how fast the feet go: every clip has one stride cycle per
+	# second of its timeline, so the time scale is strides per second.
+	var gaits: Array = _rig["gaits"]
+	var at := clampf(_speed, float(gaits[0][1]), float(gaits[gaits.size() - 1][1]))
+	var stride := float(gaits[0][2])
+	for k in range(1, gaits.size()):
+		if at <= float(gaits[k][1]):
+			var t := inverse_lerp(float(gaits[k - 1][1]), float(gaits[k][1]), at)
+			stride = lerpf(float(gaits[k - 1][2]), float(gaits[k][2]), t)
+			break
+	tree.set("parameters/gait/blend_position", at)
+	tree.set("parameters/cadence/scale", _speed / stride * (-1.0 if backwards else 1.0))
+	tree.set("parameters/move/blend_amount", _move_amount)
+	tree.set("parameters/air/blend_amount", _air_amount)
 
 	if _flash_time > 0.0:
 		_flash_time -= delta
@@ -581,7 +681,6 @@ func _process(delta: float) -> void:
 		_swing_t += delta / SWING_TIME
 		if _swing_t >= 1.0:
 			_swing_t = -1.0
-	var square_up := maxf(aim_t, 1.0 if _swing_t >= 0.0 else 0.0)
 
 	# Turn the body toward strafe direction, mirrored when backpedalling; square up while aiming.
 	var target_yaw := 0.0
@@ -594,82 +693,96 @@ func _process(delta: float) -> void:
 	_yaw = lerp_angle(_yaw, target_yaw, 1.0 - exp(-(10.0 + 20.0 * aim_t) * delta))
 	rotation.y = _base_yaw + _yaw
 
-	_set_param("phase", _phase)
-	_set_param("walk_amount", _walk_amount)
-	_set_param("air_amount", _air_amount)
-	_set_param("leg_swing", lerpf(0.42, 0.62, run_t))
-	_set_param("arm_swing", lerpf(0.45, 0.75, run_t))
-	_set_param("knee_bend", lerpf(0.8, 1.25, run_t))
-	_set_param("lean", _lean)
-	_update_gun_arm(aim_t, run_t)
+	_pose_arm(aim_t)
 
 
-## Pose the gun arm (shader angles) and put the pistol in the resulting hand.
-func _update_gun_arm(aim_t: float, run_t: float) -> void:
-	if _gun_hand == null:
+## Where the right arm should point (arm_pose_modifier.gd) and how much of that.
+func _pose_arm(aim_t: float) -> void:
+	var arm: SkeletonModifier3D = _rig["arm"]
+	var skeleton: Skeleton3D = _rig["skeleton"]
+	var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(_rig["upper"]).origin
+	var target := _get_aim_point()
+	arm.set("use_target", false)
+	if _weapon in ["pistol", "m4a1"]:
+		arm.influence = aim_t
+		arm.set("direction", _clamp_pitch(target - shoulder))
+	elif _weapon == "bazooka":
+		# The hand on the front grip, under the tube on the shoulder.
+		arm.influence = aim_t
+		arm.set("use_target", true)
+		arm.set("target", _bazooka_place(target) * BAZOOKA_WRIST)
+		arm.set("pole", global_basis * Vector3(-0.6, -1.0, 0.0))
+	elif _weapon == "bat" and _swing_t >= 0.0:
+		var t := _swing_t
+		arm.influence = smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.75, 1.0, t))
+		var pitch := _swing_pitch(t, REST_PITCH)
+		arm.set("direction", global_basis * (Basis(Vector3.RIGHT, pitch) * Vector3(0.12, -1.0, 0.0).normalized()))
+	else:
+		arm.influence = 0.0
+
+
+## Aim direction with its elevation kept within MAX_AIM_PITCH.
+func _clamp_pitch(dir: Vector3) -> Vector3:
+	if dir.length_squared() < 1e-6:
+		return global_basis.z
+	dir = dir.normalized()
+	var flat := Vector2(dir.x, dir.z).length()
+	var pitch := clampf(atan2(dir.y, flat), -MAX_AIM_PITCH, MAX_AIM_PITCH)
+	var heading := Vector3(dir.x, 0.0, dir.z).normalized() if flat > 1e-4 else global_basis.z.normalized()
+	return heading * cos(pitch) + Vector3.UP * sin(pitch)
+
+
+## The bazooka on the right shoulder pointing at `target` (world transform).
+func _bazooka_place(target: Vector3) -> Transform3D:
+	var skeleton: Skeleton3D = _rig["skeleton"]
+	var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(_rig["upper"]).origin
+	var on_shoulder := shoulder + global_basis * Vector3(0.03, 0.13, 0.0)
+	var tube_dir := target - on_shoulder
+	if tube_dir.length_squared() < 0.25:
+		tube_dir = global_basis.z
+	var up := global_basis.y.normalized()
+	return Transform3D(Basis.looking_at(tube_dir.normalized(), up) * Basis(Vector3.RIGHT, _recoil * 0.5), on_shoulder)
+
+
+## The pose is final (clips, then the arm): put the weapon in the hand.
+func _on_skeleton_updated(kind: String) -> void:
+	if kind != _body_kind or _gun_hand == null:
 		return
-	var to_mesh := _mesh.global_transform
-	var swing := sin(_phase) * -1.0 # right side, as in the shader
-	var rest_pitch := REST_PITCH - swing * lerpf(0.45, 0.75, run_t) * _walk_amount * 0.3
-	rest_pitch = lerpf(rest_pitch, -0.45, _air_amount)
-
-	# Aim pitch from the shoulder to the aim point, minus the body lean the shader adds on top.
-	var aim_pitch := 0.0
-	var shoulder_world := to_mesh * _shoulder
-	var target := _get_aim_point(to_mesh)
-	var to_target := target - shoulder_world
-	if to_target.length_squared() > 0.01:
-		aim_pitch = asin(clampf(to_target.normalized().y, -1.0, 1.0))
-	aim_pitch = clampf(aim_pitch, deg_to_rad(-70.0), deg_to_rad(70.0))
-	var pitch := lerpf(rest_pitch, -PI / 2.0 - aim_pitch - _lean, aim_t)
-	var roll := lerpf(REST_ROLL + _roll, AIM_ROLL + _roll, aim_t)
-	if _weapon not in ["pistol", "bazooka", "m4a1"]:
-		pitch = rest_pitch
-		roll = REST_ROLL + _roll
-		if _weapon == "bat" and _swing_t >= 0.0:
-			pitch = _swing_pitch(_swing_t, rest_pitch)
-			roll = lerpf(REST_ROLL + _roll, AIM_ROLL + _roll, sin(_swing_t * PI))
-	_set_param("gun_arm_pitch", pitch)
-	_set_param("gun_arm_roll", roll)
-
-	# Same transforms as the shader: shoulder roll + pitch, lean about the hip, planted-foot drop.
-	var hand := Basis(Vector3.RIGHT, pitch) * (Basis(Vector3.BACK, roll) * (_hand - _shoulder)) + _shoulder
-	hand = Basis(Vector3.RIGHT, _lean) * (hand - _hip) + _hip
-	var stance := sin(_phase) * lerpf(0.42, 0.62, run_t) * _walk_amount * (1.0 - _air_amount)
-	hand.y -= _hip_height * (1.0 - cos(stance))
-	var hand_world := to_mesh * hand
+	var skeleton: Skeleton3D = _rig["skeleton"]
+	var to_world := skeleton.global_transform
+	var upper := to_world * skeleton.get_bone_global_pose(_rig["upper"]).origin
+	var fore := to_world * skeleton.get_bone_global_pose(_rig["fore"]).origin
+	var wrist := to_world * skeleton.get_bone_global_pose(_rig["hand"]).origin
+	var along := (wrist - fore).normalized()
+	var palm := wrist + along * PALM
+	var up := global_basis.y.normalized()
+	var aim_t := smoothstep(0.0, 1.0, _aim_amount)
+	var target := _get_aim_point()
 
 	if _weapon == "bazooka":
-		# The tube lies on the right shoulder and points at the aim point; the hand holds the grip.
-		var on_shoulder := to_mesh * (Basis(Vector3.RIGHT, _lean) * (_shoulder + Vector3(0.03, 0.13, 0.0) - _hip) + _hip)
-		var tube_dir := target - on_shoulder
-		if tube_dir.length_squared() < 0.25:
-			tube_dir = to_mesh.basis.z
-		_bazooka.global_transform = Transform3D(Basis.looking_at(tube_dir.normalized(), to_mesh.basis.y.normalized()) * Basis(Vector3.RIGHT, _recoil * 0.5), on_shoulder)
-		_gun_hand.global_transform = Transform3D(_bazooka.global_basis, hand_world)
+		_bazooka.global_transform = _bazooka_place(target)
+		_gun_hand.global_transform = Transform3D(_bazooka.global_basis, palm)
 		return
 
 	if _weapon == "bat":
-		# The bat continues the forearm, tilted forward.
-		var arm := Basis(Vector3.RIGHT, pitch) * (Basis(Vector3.BACK, roll) * (_hand - _shoulder))
-		var bat_dir := to_mesh.basis * Basis(Vector3.RIGHT, _lean) * (Basis(Vector3.RIGHT, BAT_TILT) * arm.normalized())
-		var side := to_mesh.basis.x.normalized()
-		if absf(bat_dir.normalized().dot(side)) > 0.95:
-			side = to_mesh.basis.y.normalized()
-		_gun_hand.global_transform = Transform3D(Basis.looking_at(bat_dir.normalized(), side), hand_world)
+		# The bat continues the arm (shoulder to hand), tilted forward.
+		var arm_dir := (wrist - upper).normalized() if _swing_t >= 0.0 else along
+		var bat_dir := Basis(global_basis.x.normalized(), BAT_TILT) * arm_dir
+		var side := global_basis.x.normalized()
+		if absf(bat_dir.dot(side)) > 0.95:
+			side = up
+		_gun_hand.global_transform = Transform3D(Basis.looking_at(bat_dir, side), palm)
 		return
 
 	# Lowered: barrel forward-and-down along the leg. Raised: straight at the aim point.
-	var down := REST_GUN_DOWN - (rest_pitch - REST_PITCH)
-	var rest_dir := to_mesh.basis * Basis(Vector3.RIGHT, _lean) * Vector3(0.0, -sin(down), cos(down))
-	var up := to_mesh.basis.y.normalized()
+	var rest_dir := global_basis * Vector3(0.0, -sin(REST_GUN_DOWN), cos(REST_GUN_DOWN))
 	var rest_basis := Basis.looking_at(rest_dir.normalized(), up)
-	var aim_dir := target - hand_world
+	var aim_dir := target - palm
 	if aim_dir.length_squared() < 0.04:
-		aim_dir = to_mesh.basis.z
+		aim_dir = global_basis.z
 	var aim_basis := Basis.looking_at(aim_dir.normalized(), up)
 	var rotation_q := Quaternion(rest_basis).slerp(Quaternion(aim_basis), aim_t)
-	_gun_hand.global_transform = Transform3D(Basis(rotation_q) * Basis(Vector3.RIGHT, _recoil), hand_world)
+	_gun_hand.global_transform = Transform3D(Basis(rotation_q) * Basis(Vector3.RIGHT, _recoil), palm)
 
 
 ## Arm pitch through a swing: wind up overhead and back, chop down in front, recover.
@@ -684,7 +797,9 @@ func _swing_pitch(t: float, rest: float) -> float:
 	return lerpf(STRUCK, rest, smoothstep(0.0, 1.0, (t - 0.58) / 0.42))
 
 
-func _get_aim_point(to_mesh: Transform3D) -> Vector3:
+func _get_aim_point() -> Vector3:
 	if has_aim_point:
 		return aim_point
-	return to_mesh * (_shoulder + Vector3(0.0, 0.0, 20.0))
+	var skeleton: Skeleton3D = _rig["skeleton"]
+	var shoulder := skeleton.global_transform * skeleton.get_bone_global_pose(_rig["upper"]).origin
+	return shoulder + global_basis.z.normalized() * 20.0

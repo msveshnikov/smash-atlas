@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cgpqqpi6nat7q"
-path="res://.godot/imported/female_player_alice_texture.png-75730a466c0424beb541329d0bf00f87.ctex"
+uid="uid://ckiuxu3vx1t81"
+path="res://.godot/imported/female_player_skin.webp-8cde9c40022ea8dbcf81129b7bc52c50.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "fe87faacee636532037e67e61f522a59"
+"md5": "d12443c10e6ede7ec2b8bdc273c3f6f0"
 }
 
 [deps]
 
-source_file="res://female_player_alice_texture.png"
-dest_files=["res://.godot/imported/female_player_alice_texture.png-75730a466c0424beb541329d0bf00f87.ctex"]
+source_file="res://female_player_skin.webp"
+dest_files=["res://.godot/imported/female_player_skin.webp-8cde9c40022ea8dbcf81129b7bc52c50.ctex"]
 
 [params]
 
